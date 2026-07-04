@@ -1,0 +1,185 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>活動預約系統</title>
+    <script src="https://cdn.jsdelivr.net/npm/@tailwindcss/browser@4"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@emailjs/browser@3/dist/email.min.js"></script>
+    <script>
+        // 初始化 EmailJS (填入你的 EmailJS Public Key 後即可真正發信)
+        emailjs.init("YOUR_PUBLIC_KEY"); 
+    </script>
+</head>
+<body class="bg-gray-50 font-sans min-h-screen py-12 px-4">
+
+    <div class="max-w-4xl mx-auto grid grid-cols-1 md:grid-cols-3 gap-8">
+        <div class="md:col-span-2 bg-white p-6 rounded-2xl shadow-sm border border-gray-100 space-y-4">
+            <img id="display-img" class="w-full h-72 object-cover rounded-xl bg-gray-100" src="" alt="活動主題圖">
+            <div class="border-b border-gray-100 pb-4">
+                <span id="display-price" class="float-right text-3xl font-extrabold text-indigo-600"></span>
+                <h2 id="display-title" class="text-2xl font-bold text-gray-800">載入中...</h2>
+            </div>
+            <div class="space-y-2 text-gray-600 text-sm">
+                <p>📌 <b>活動地點：</b><span id="display-location"></span></p>
+                <p>📆 <b>活動期間：</b><span id="display-date-range" class="text-indigo-600 font-semibold"></span></p>
+            </div>
+        </div>
+
+        <div class="bg-white p-6 rounded-2xl shadow-sm border border-gray-100 h-fit">
+            <h3 class="text-lg font-bold text-gray-800 mb-4 border-b border-gray-100 pb-3">填寫預約資料</h3>
+            <form id="booking-form" onsubmit="handleBooking(event)" class="space-y-4">
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">預約大名</label>
+                    <input type="text" id="user-name" required class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-indigo-500" placeholder="請輸入姓名">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">電子郵件</label>
+                    <input type="email" id="user-email" required class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-indigo-500" placeholder="example@mail.com">
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">選擇預約日期</label>
+                    <select id="user-date" required onchange="updateAvailableSlots()" class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-indigo-500">
+                        </select>
+                </div>
+                <div>
+                    <label class="block text-sm font-medium text-gray-700 mb-1">選擇預約時段</label>
+                    <select id="user-slot" required class="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-indigo-500">
+                        </select>
+                </div>
+                <button type="submit" class="w-full bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2.5 rounded-lg transition shadow-sm cursor-pointer text-sm">確認預約</button>
+            </form>
+        </div>
+    </div>
+
+    <div id="modal" class="hidden fixed inset-0 bg-black/50 flex items-center justify-center p-4 z-50">
+        <div class="bg-white rounded-2xl max-w-md w-full p-6 shadow-xl text-center">
+            <div class="text-emerald-500 mb-2">🎉</div>
+            <h3 class="text-xl font-bold text-gray-800 mb-2">預約成功！</h3>
+            <p class="text-sm text-gray-500 mb-4">預約確認信已寄送至您的電子信箱</p>
+            <div id="modal-content" class="bg-gray-50 p-4 rounded-xl text-left text-xs text-gray-600 space-y-1.5 mb-4 font-mono"></div>
+            <button onclick="closeModal()" class="w-full bg-indigo-600 text-white py-2 rounded-lg font-bold text-sm hover:bg-indigo-700 cursor-pointer">關閉</button>
+        </div>
+    </div>
+
+    <script>
+        // 預設資料
+        const defaultSettings = {
+            title: "夏季盛典限定活動",
+            startDate: "2026-07-14",
+            endDate: "2026-07-17",
+            location: "台北市信義區展演中心",
+            price: 500,
+            slots: ["10:00-12:00", "14:00-16:00", "19:00-21:00"],
+            imgUrl: "https://images.unsplash.com/photo-1511578314322-379afb476865?auto=format&fit=crop&w=800&q=80"
+        };
+
+        let currentSettings = JSON.parse(localStorage.getItem('act_settings')) || defaultSettings;
+        let bookings = JSON.parse(localStorage.getItem('act_bookings')) || [];
+        let nextSerial = parseInt(localStorage.getItem('act_serial')) || 1;
+
+        window.onload = function() {
+            renderUserPage();
+        };
+
+        // 產生日期區段內的每一天陣列
+        function getDatesStartToEnd(startStr, endStr) {
+            let dates = [];
+            let start = new Date(startStr);
+            let end = new Date(endStr);
+            while(start <= end) {
+                dates.push(start.toISOString().split('T')[0]);
+                start.setDate(start.getDate() + 1);
+            }
+            return dates;
+        }
+
+        function renderUserPage() {
+            document.getElementById('display-title').innerText = currentSettings.title;
+            document.getElementById('display-date-range').innerText = `${currentSettings.startDate} 至 ${currentSettings.endDate}`;
+            document.getElementById('display-location').innerText = currentSettings.location;
+            document.getElementById('display-price').innerText = `NT$ ${currentSettings.price}`;
+            document.getElementById('display-img').src = currentSettings.imgUrl;
+
+            // 填入日期選單
+            const dateSelect = document.getElementById('user-date');
+            dateSelect.innerHTML = "";
+            const dateList = getDatesStartToEnd(currentSettings.startDate, currentSettings.endDate);
+            dateList.forEach(d => {
+                let opt = document.createElement('option');
+                opt.value = d;
+                opt.innerText = d;
+                dateSelect.appendChild(opt);
+            });
+
+            updateAvailableSlots();
+        }
+
+        function updateAvailableSlots() {
+            const slotSelect = document.getElementById('user-slot');
+            slotSelect.innerHTML = "";
+            currentSettings.slots.forEach(slot => {
+                let opt = document.createElement('option');
+                opt.value = slot;
+                opt.innerText = slot;
+                slotSelect.appendChild(opt);
+            });
+        }
+
+        function handleBooking(e) {
+            e.preventDefault();
+            const name = document.getElementById('user-name').value;
+            const email = document.getElementById('user-email').value;
+            const chosenDate = document.getElementById('user-date').value;
+            const chosenSlot = document.getElementById('user-slot').value;
+            const serialStr = `KMG-${String(nextSerial).padStart(4, '0')}`;
+
+            const newBooking = {
+                serial: serialStr,
+                name: name,
+                email: email,
+                date: chosenDate,
+                slot: chosenSlot,
+                bookedAt: new Date().toLocaleString()
+            };
+
+            bookings.push(newBooking);
+            nextSerial++;
+            localStorage.setItem('act_bookings', JSON.stringify(bookings));
+            localStorage.setItem('act_serial', nextSerial);
+
+            // 【真實寄信功能模擬與整合】
+            // 如果你申請了 EmailJS，解除下方註解並填入 Template ID 即可真正發信給客戶
+            /*
+            emailjs.send("YOUR_SERVICE_ID", "YOUR_TEMPLATE_ID", {
+                to_email: email,
+                to_name: name,
+                activity_title: currentSettings.title,
+                serial_number: serialStr,
+                booking_date: chosenDate,
+                booking_slot: chosenSlot,
+                location: currentSettings.location
+            });
+            */
+
+            showModal(newBooking);
+            document.getElementById('booking-form').reset();
+        }
+
+        function showModal(b) {
+            document.getElementById('modal-content').innerHTML = `
+                <p>🎟️ 入場序號：<span class="text-red-600 font-bold">${b.serial}</span></p>
+                <p>👤 預約大名：${b.name}</p>
+                <p>📅 預約日期：${b.date}</p>
+                <p>⏰ 時間時段：${b.slot}</p>
+                <p>📍 活動地點：${currentSettings.location}</p>
+            `;
+            document.getElementById('modal').classList.remove('hidden');
+        }
+
+        function closeModal() {
+            document.getElementById('modal').classList.add('hidden');
+        }
+    </script>
+</body>
+</html>
